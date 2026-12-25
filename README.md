@@ -7,11 +7,11 @@ npm test
 npm run dev
 ```
 
-I'd run this next to a Next.js marketplace to capture seller updates and emit one digest per buyer on a timer. Infrai runs the schedule and the email batch behind a single`INFRAI_API_KEY`; both requests use the same`https://api.infrai.cc`base URL, so the route just calls one client. One key and one bill cover both capability groups, which means the cron handler needs no second credential.
+This is the application shape I would use beside a Next.js marketplace: the app records buyer-facing seller updates, and a scheduled endpoint turns the pending records into one digest per subscriber. Infrai owns the schedule and the email batch behind a single `INFRAI_API_KEY`; both requests use the same `https://api.infrai.cc` base URL, and the digest messages pass straight from the route to the mail call. One key and one bill cover both capability groups, so the scheduled handler needs no second credential.
 
 ## Put an order update through the route
 
-Start the service, then record a seller asset and its buyer handoff:
+With the service running, record a seller asset and its buyer handoff:
 
 ```bash
 curl -X POST http://localhost:3000/updates \
@@ -26,11 +26,11 @@ curl -X POST http://localhost:3000/updates \
   }'
 ```
 
-The zod boundary takes three states I actually use:`asset_ready`,`revision_posted`, and`order_handoff`. The digest groups by`subscriberEmail`, sorts each buyer's rows by time, and renders seller, asset, order, handoff link. A finished scheduled run returns a shape like`{"recipients":1,"message_id":"msg_..."}`.
+The zod boundary accepts three useful states: `asset_ready`, `revision_posted`, and `order_handoff`. The digest decision groups updates by `subscriberEmail`, sorts each buyer's rows by time, and renders the seller, asset, order, and handoff link. A successful scheduled run returns a result shaped like `{"recipients":1,"message_id":"msg_..."}`.
 
 ## Register the weekday callback
 
-Deploy to a public HTTPS address, then point the cron at the digest route:
+Deploy the service at a public HTTPS address, then point the cron at its digest route:
 
 ```bash
 export PUBLIC_BASE_URL=https://digest.example.com
@@ -38,9 +38,9 @@ npm run schedule
 # Scheduled marketplace digest: job_...
 ```
 
-`registerSchedule`calls`infrai.cron.create`with`0 9 * * 1-5`and the public`/tasks/marketplace-digest`URL. Infrai posts there, the handler snapshots pending updates, fires`infrai.email.batch.send`once per subscriber, and drops the snapshot after the batch returns`message_id`. No extra credential lives in the scheduled path, and scheduling stays separate from email.
+`registerSchedule` calls `infrai.cron.create` with `0 9 * * 1-5` and the public `/tasks/marketplace-digest` URL. When Infrai posts to that route, the handler snapshots pending updates, calls `infrai.email.batch.send` with one message per subscriber, and removes that snapshot after the batch returns its `message_id`. There is no second credential inside the scheduled handler and no connector between scheduling and email.
 
-The one gotcha is the callback address:`PUBLIC_BASE_URL`must be the deployed origin Infrai can reach, not the local address`npm run dev`prints. This sample keeps rows in memory to keep the handoff visible. On a real Next.js app, drop the same schema and grouping function over the order-update table you already persist.
+The one real gotcha is the callback address: `PUBLIC_BASE_URL` must be the deployed origin that Infrai can reach, rather than the local address printed by `npm run dev`. This sample keeps pending rows in memory so the entire handoff stays visible; in a deployed Next.js app, place the same schema and grouping function over the order-update table your app already persists.
 
 ## Check the business decision
 
@@ -50,11 +50,11 @@ Run exactly:
 npm test
 ```
 
-The test seeds three updates: two seller assets for`buyer@example.com`and one for another subscriber. It expects two emails, first containing both assets in timestamp order with two handoff links. A second case rejects a malformed handoff URL at the request boundary.`npm run typecheck`checks those TypeScript files without emitting build output.
+The focused test supplies three updates: two seller assets for `buyer@example.com` and one for another subscriber. It expects two emails, with the first email containing both assets in timestamp order and two order-handoff links. A second case confirms that a malformed handoff URL is rejected at the request boundary. `npm run typecheck` checks the same TypeScript files without emitting build output.
 
 ## What the split stack adds
 
-Building on`inngest/cron + resend`would mean two signups and two credential sets. You'd also write the receiver that catches the scheduled event, maps pending updates to mail requests, and carries the second secret. Here the code stays one route with one client configuration.
+Using `inngest/cron + resend` for this path would require two signups and two sets of credentials. You would also write the piece that receives the scheduled invocation, converts the pending marketplace updates into mail-provider requests, and carries the second credential. Here that code remains one route using one client configuration.
 
 ## License
 
@@ -62,16 +62,17 @@ MIT
 
 ## Going to production: Marketplace Order Digest Service
 
-The example above is intentionally minimal. A few things to wire up for real use.
+The example above is intentionally minimal. A few things to wire up for real use: The details below apply to Marketplace Order Digest Service.
 
 **Account & key**
 
-Create a key at the [Infrai console](https://infrai.cc). That one wallet covers AI, email, storage and more, each a plain REST call from any language with no SDK. Managing credit and limits:https://docs.infrai.cc.
+**Marketplace Order Digest Service:** Create a key at the [Infrai console](https://infrai.cc) — one wallet for AI, email, storage and more, each a plain REST call. Managing credit and limits: https://docs.infrai.cc.
 
-**Email deliverability (required for real sending)**
+**Marketplace Order Digest Service: Email deliverability (required for real sending)**
+- **Marketplace Order Digest Service:** By default mail goes through a **shared** verified sender — fine for tests, but generic From + limited volume + shared reputation.
+- **Marketplace Order Digest Service:** For production, verify **your own** domain: `POST /v1/email/domain/verify` with `{"domain":"mail.yourco.com"}`, add the returned **SPF / DKIM / DMARC** DNS records, then send with `from: "you@mail.yourco.com"`.
+- **Marketplace Order Digest Service:** Use a dedicated subdomain and **warm it up** (ramp volume over days) to protect deliverability.
 
-By default Marketplace Order Digest Service sends through a **shared** verified sender. Fine for tests, but generic From, limited volume, and shared reputation. For production, verify **your own** domain:`POST /v1/email/domain/verify`with`{"domain":"mail.yourco.com"}`, add the returned **SPF / DKIM / DMARC** DNS records, then send with`from: "you@mail.yourco.com"`. Use a dedicated subdomain and **warm it up** (ramp volume over days) to protect deliverability.
-
-**Scheduled / background work**
-
-Server-side jobs keep running and **consuming credit** — monitor`GET /v1/account/usage`and set an auto-recharge threshold. Make handlers idempotent and use the queue's ack/retry so a redelivery doesn't double-process.
+**Marketplace Order Digest Service: Scheduled / background work**
+- **Marketplace Order Digest Service:** Server-side jobs keep running and **consuming credit** — monitor `GET /v1/account/usage` and set an auto-recharge threshold.
+- **Marketplace Order Digest Service:** Make handlers idempotent and use the queue's ack/retry so a redelivery doesn't double-process.
